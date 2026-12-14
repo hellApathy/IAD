@@ -1,0 +1,131 @@
+---
+title: "Лабораторна робота № 3. Розвідувальний аналіз і візуалізація даних"
+description: "Моніторинг даних по іпотечному кредитуванню на основі ЛР2"
+author: "Студент"
+date: today
+date-format: long
+lang: uk
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    theme: cosmo
+    smooth-scroll: true
+    code-fold: false
+    df-print: paged
+execute:
+  echo: true
+  warning: false
+  message: false
+editor: source
+---
+
+```{r setup}
+library(tidyverse)
+library(janitor)
+
+dir.create("figures", showWarnings = FALSE)
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+
+nbu_path <- "data/processed/nbu_rates_clean.csv"
+regions_path <- "data/processed/regions_mortgage_clean.csv"
+
+if (!file.exists(nbu_path) || !file.exists(regions_path)) {
+  stop("Не знайдено файли ЛР2. Будь ласка, спочатку виконайте ЛР2 для генерації даних у data/processed/.")
+}
+
+nbu_data <- read_csv(nbu_path, show_col_types = FALSE)
+regions_data <- read_csv(regions_path, show_col_types = FALSE)
+
+glimpse(nbu_data)
+glimpse(regions_data)
+
+nbu_data |>
+  summarise(
+    n_months = n(),
+    mean_rate = mean(rate_value, na.rm = TRUE),
+    median_rate = median(rate_value, na.rm = TRUE),
+    sd_rate = sd(rate_value, na.rm = TRUE),
+    iqr_rate = IQR(rate_value, na.rm = TRUE),
+    mean_volume = mean(total_mortgage_vol, na.rm = TRUE),
+    median_volume = median(total_mortgage_vol, na.rm = TRUE),
+    sd_volume = sd(total_mortgage_vol, na.rm = TRUE),
+    iqr_volume = IQR(total_mortgage_vol, na.rm = TRUE)
+  )
+
+p_hist <- ggplot(nbu_data, aes(x = rate_value)) +
+  geom_histogram(binwidth = 2, fill = "#2c7fb8", colour = "white") +
+  labs(
+    title = "Розподіл значень облікової ставки НБУ",
+    x = "Ставка НБУ (%)",
+    y = "Кількість місяців"
+  ) +
+  theme_minimal()
+
+p_hist
+
+q1 <- quantile(nbu_data$rate_value, 0.25, na.rm = TRUE)
+q3 <- quantile(nbu_data$rate_value, 0.75, na.rm = TRUE)
+iqr <- IQR(nbu_data$rate_value, na.rm = TRUE)
+
+lower_bound <- q1 - 1.5 * iqr
+upper_bound <- q3 + 1.5 * iqr
+
+outliers <- nbu_data |>
+  filter(rate_value < lower_bound | rate_value > upper_bound) |>
+  arrange(desc(rate_value))
+
+outliers
+
+p_box <- ggplot(nbu_data, aes(y = rate_value)) +
+  geom_boxplot(fill = "#c7d2fe", colour = "#312e81") +
+  labs(
+    title = "Boxplot облікової ставки НБУ (пошук аномалій)",
+    y = "Ставка НБУ (%)"
+  ) +
+  theme_minimal()
+
+p_box
+
+ggplot(nbu_data, aes(x = rate_value, y = total_mortgage_vol)) +
+  geom_point(alpha = 0.5, color = "#e34a33") +
+  geom_smooth(method = "lm", se = TRUE, color = "#2c7fb8") +
+  labs(
+    title = "Зв'язок між ставкою НБУ та обсягами іпотеки",
+    x = "Ставка НБУ (%)",
+    y = "Обсяг іпотеки (млн грн)"
+  ) +
+  theme_minimal()
+
+cor(nbu_data$rate_value, nbu_data$total_mortgage_vol, use = "complete.obs")
+
+regions_summary <- regions_data |>
+  arrange(desc(mortgage_volume))
+
+regions_summary
+
+p_regions <- ggplot(regions_summary, aes(x = reorder(region_name, mortgage_volume), y = mortgage_volume)) +
+  geom_col(fill = "#2a9d8f") +
+  coord_flip() +
+  labs(
+    title = "Обсяги іпотеки за регіонами",
+    x = "Регіон",
+    y = "Обсяг (млн грн)"
+  ) +
+  theme_minimal()
+
+p_regions
+
+write_csv(regions_summary, "data/processed/eda_regions_summary.csv")
+
+ggsave("figures/lab3_rate_hist.png", p_hist, width = 8, height = 5)
+ggsave("figures/lab3_rate_boxplot.png", p_box, width = 8, height = 5)
+ggsave("figures/lab3_regions_col.png", p_regions, width = 8, height = 5)
+```
+
+## Висновки
+Під час виконання лабораторної роботи № 3 було здійснено розвідувальний аналіз (EDA) даних іпотечного ринку та макропоказників НБУ:
+1. Досліджено варіацію та розподіл облікової ставки НБУ та обсягів іпотечного кредитування.
+2. Виявлено та проінтерпретовано потенційні аномалії.
+3. Продемонстровано лінійний зв'язок (коваріацію) між рівнем облікової ставки та загальним обсягом іпотеки.
+4. Зроблено зріз регіональних обсягів іпотеки та сформовано підсумкові аналітичні артефакти.

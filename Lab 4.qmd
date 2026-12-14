@@ -1,0 +1,396 @@
+---
+title: "Лабораторна робота № 4. Зниження розмірності даних методом головних компонент (PCA)"
+description: "Аналіз іпотечного ринку та макропоказників на основі ЛР2–ЛР3"
+author: "Студент"
+date: today
+date-format: long
+lang: uk
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    theme: cosmo
+    smooth-scroll: true
+    code-fold: false
+    df-print: paged
+execute:
+  echo: true
+  warning: false
+  message: false
+editor: source
+---
+
+```{r}
+# 0. Підключення бібліотек
+
+library(tidyverse)
+library(janitor)
+
+# Створення каталогів для збереження результатів
+dir.create("figures", showWarnings = FALSE)
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+```
+
+## 1. Завантаження даних з попередніх лабораторних робіт
+
+```{r}
+nbu_path <- "data/processed/nbu_rates_clean.csv"
+
+if (!file.exists(nbu_path)) {
+  stop("Не знайдено файл nbu_rates_clean.csv у папці data/processed/.")
+}
+
+nbu_data <- read_csv(nbu_path, show_col_types = FALSE)
+
+# Перевірка наявності необхідних колонок
+required_columns <- c("date", "rate_value", "total_mortgage_vol")
+
+missing_columns <- setdiff(required_columns, names(nbu_data))
+
+if (length(missing_columns) > 0) {
+  stop(
+    paste(
+      "У наборі даних відсутні колонки:",
+      paste(missing_columns, collapse = ", ")
+    )
+  )
+}
+
+glimpse(nbu_data)
+```
+
+## 2. Формування матриці числових ознак
+
+```{r}
+features <- nbu_data |>
+  select(all_of(required_columns)) |>
+  mutate(
+    rate_squared = rate_value^2,
+    vol_per_rate = total_mortgage_vol / (rate_value + 1)
+  ) |>
+  drop_na()
+
+# Видалення нескінченних значень
+features <- features |>
+  filter(
+    if_all(
+      all_of(c(
+        "rate_value",
+        "total_mortgage_vol",
+        "rate_squared",
+        "vol_per_rate"
+      )),
+      is.finite
+    )
+  )
+
+# Назви ознак для PCA
+feature_names <- c(
+  "rate_value",
+  "total_mortgage_vol",
+  "rate_squared",
+  "vol_per_rate"
+)
+
+# Формування числової матриці
+X <- features |>
+  select(all_of(feature_names)) |>
+  as.matrix()
+
+# Перевірка кількості спостережень
+if (nrow(X) < 2) {
+  stop("Для виконання PCA необхідно щонайменше 2 спостереження.")
+}
+
+# Перевірка наявності варіації ознак
+if (any(apply(X, 2, sd) == 0)) {
+  stop("Одна або декілька ознак не мають варіації. PCA неможливо виконати.")
+}
+
+# Кореляційна матриця
+correlation_matrix <- cor(X)
+
+round(correlation_matrix, 3)
+```
+
+## 3. Графік масштабів ознак
+
+```{r}
+p_boxplot <- features |>
+  pivot_longer(
+    cols = all_of(feature_names),
+    names_to = "feature",
+    values_to = "value"
+  ) |>
+  ggplot(aes(x = feature, y = value)) +
+  geom_boxplot(fill = "#c7d2fe") +
+  coord_flip() +
+  labs(
+    title = "Порівняння масштабів вихідних ознак",
+    x = NULL,
+    y = "Значення"
+  ) +
+  theme_minimal()
+
+p_boxplot
+```
+
+## 4. Виконання PCA та розрахунок дисперсії
+
+```{r}
+# Виконання PCA зі стандартизацією ознак
+pca <- prcomp(
+  X,
+  center = TRUE,
+  scale. = TRUE
+)
+
+# Результати PCA
+summary(pca)
+
+# Власні значення
+eigenvalues <- pca$sdev^2
+
+# Таблиця поясненої дисперсії
+variance_table <- tibble(
+  component = paste0("PC", seq_along(eigenvalues)),
+  eigenvalue = eigenvalues,
+  explained = eigenvalues / sum(eigenvalues)
+) |>
+  mutate(
+    cumulative = cumsum(explained)
+  )
+
+variance_table
+```
+
+## 5. Scree plot — розподіл поясненої дисперсії
+
+```{r}
+p_scree <- variance_table |>
+  ggplot(aes(x = seq_along(explained), y = explained)) +
+  geom_col(fill = "#6366f1") +
+  geom_line(
+    aes(group = 1),
+    color = "#312e81"
+  ) +
+  geom_point(
+    size = 2,
+    color = "#312e81"
+  ) +
+  scale_x_continuous(
+    breaks = seq_len(nrow(variance_table))
+  ) +
+  scale_y_continuous(
+    labels = scales::percent
+  ) +
+  labs(
+    title = "Scree plot (частка поясненої дисперсії)",
+    x = "Номер компоненти",
+    y = "Частка дисперсії"
+  ) +
+  theme_minimal()
+
+p_scree
+```
+
+## 6. Інтерпретація навантажень (Loadings)
+
+```{r}
+loadings <- as_tibble(
+  pca$rotation,
+  rownames = "feature"
+)
+
+loadings
+```
+
+### Візуалізація навантажень перших двох компонент
+
+```{r}
+loadings |>
+  select(feature, PC1, PC2) |>
+  pivot_longer(
+    cols = c(PC1, PC2),
+    names_to = "component",
+    values_to = "loading"
+  ) |>
+  ggplot(
+    aes(
+      x = reorder(feature, abs(loading)),
+      y = loading
+    )
+  ) +
+  geom_col(fill = "#6366f1") +
+  facet_wrap(~component) +
+  coord_flip() +
+  labs(
+    title = "Навантаження ознак для PC1 та PC2",
+    x = NULL,
+    y = "Коефіцієнт навантаження"
+  ) +
+  theme_minimal()
+```
+
+## 7. Двовимірна проєкція спостережень (Scores)
+
+```{r}
+# Координати спостережень у просторі головних компонент
+n_components <- min(2, ncol(pca$x))
+
+scores <- as_tibble(
+  pca$x[, seq_len(n_components), drop = FALSE]
+) |>
+  bind_cols(
+    features |> select(date)
+  )
+
+scores
+```
+
+### Візуалізація проєкції
+
+```{r}
+p_scores <- ggplot(
+  scores,
+  aes(x = PC1, y = PC2)
+) +
+  geom_point(
+    alpha = 0.7,
+    color = "#2c7fb8"
+  ) +
+  labs(
+    title = "Проєкція спостережень на площині PC1–PC2",
+    x = "Перша головна компонента (PC1)",
+    y = "Друга головна компонента (PC2)"
+  ) +
+  theme_minimal()
+
+p_scores
+```
+
+## 8. Оцінка похибки реконструкції (MSE)
+
+```{r}
+
+
+# Стандартизовані вихідні дані
+Z <- scale(
+  X,
+  center = pca$center,
+  scale = pca$scale
+)
+
+# Розрахунок похибки реконструкції
+reconstruction <- purrr::map_dfr(
+  seq_len(ncol(X)),
+  function(k) {
+
+    Vk <- pca$rotation[
+      , seq_len(k),
+      drop = FALSE
+    ]
+
+    Tk <- pca$x[
+      , seq_len(k),
+      drop = FALSE
+    ]
+
+    Z_hat <- Tk %*% t(Vk)
+
+    tibble(
+      k = k,
+      mse = mean((Z - Z_hat)^2)
+    )
+  }
+)
+
+# Виведення таблиці
+reconstruction
+
+# Створення графіка похибки реконструкції
+p_reconstruction <- ggplot(
+  reconstruction,
+  aes(x = k, y = mse)
+) +
+  geom_line(color = "#e34a33") +
+  geom_point(
+    size = 2,
+    color = "#e34a33"
+  ) +
+  scale_x_continuous(
+    breaks = seq_len(ncol(X))
+  ) +
+  labs(
+    title = "Похибка реконструкції даних (MSE)",
+    x = "Кількість головних компонент",
+    y = "Середньоквадратична похибка"
+  ) +
+  theme_minimal()
+
+# Відображення графіка
+p_reconstruction
+
+```
+
+## 9. Збереження артефактів для лабораторної роботи № 5
+
+```{r}
+# Збереження таблиць
+write_csv(
+  scores,
+  "data/processed/lab4_pca_scores.csv"
+)
+
+write_csv(
+  variance_table,
+  "data/processed/lab4_pca_variance.csv"
+)
+
+write_csv(
+  loadings,
+  "data/processed/lab4_pca_loadings.csv"
+)
+
+write_csv(
+  reconstruction,
+  "data/processed/lab4_pca_reconstruction.csv"
+)
+
+# Збереження графіків
+ggsave(
+  "figures/lab4_boxplot.png",
+  p_boxplot,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  "figures/lab4_scree.png",
+  p_scree,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  "figures/lab4_scores.png",
+  p_scores,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
+
+ggsave(
+  "figures/lab4_reconstruction.png",
+  p_reconstruction,
+  width = 8,
+  height = 5,
+  dpi = 300
+)
+
+# Повідомлення про завершення
+cat("Лабораторну роботу № 4 успішно виконано!\n")
+cat("Таблиці та графіки збережено у відповідних каталогах.\n")
+```
