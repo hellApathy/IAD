@@ -1,0 +1,355 @@
+---
+title: "Лабораторна робота № 6. Побудова та дослідження регресійних моделей"
+description: "Індивідуальний варіант 5 (PimaIndiansDiabetes: insulin за age)"
+author: "Студент"
+date: today
+date-format: long
+lang: uk
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    smooth-scroll: true
+    theme: cosmo
+    code-fold: false
+    df-print: paged
+execute:
+  echo: true
+  warning: false
+  message: false
+editor: source
+---
+
+## Крок 1. Підготовка середовища та завантаження даних
+
+Для виконання лабораторної роботи використаємо набір даних `PimaIndiansDiabetes` із пакета `mlbench`.
+
+Відповідно до індивідуального варіанта № 5, цільовою змінною є `insulin` (рівень інсуліну), а предиктором — `age` (вік).
+
+```{r setup}
+options(repos = c(CRAN = "https://cloud.r-project.org"))
+
+packages <- c("tidyverse", "mlbench", "ranger")
+
+for (pkg in packages) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    install.packages(pkg)
+  }
+}
+
+library(tidyverse)
+library(mlbench)
+library(ranger)
+
+set.seed(12345)
+
+output_dir <- "data/processed"
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+# Завантаження набору даних
+data("PimaIndiansDiabetes", package = "mlbench")
+
+# Перетворення в tibble
+pima_raw <- as_tibble(PimaIndiansDiabetes)
+
+# Перевірка структури даних
+glimpse(pima_raw)
+```
+
+## Крок 2. Очищення та попередній аналіз даних
+
+Для аналізу залишимо лише записи, у яких значення інсуліну та віку більші за нуль.
+
+Також залишимо тільки дві необхідні змінні: `age` та `insulin`.
+
+```{r data-cleaning}
+pima_clean <- pima_raw |>
+  filter(insulin > 0, age > 0) |>
+  select(age, insulin)
+
+# Кількість записів після очищення
+nrow(pima_clean)
+
+# Основні статистичні характеристики
+summary(pima_clean)
+```
+
+Розрахуємо коефіцієнт кореляції Пірсона, щоб оцінити силу та напрямок лінійного зв'язку між віком і рівнем інсуліну.
+
+```{r correlation}
+cor_val <- cor(pima_clean$age, pima_clean$insulin)
+
+cat(
+  "Кореляція між age та insulin:",
+  round(cor_val, 3),
+  "\n"
+)
+```
+
+## Крок 3. Візуалізація залежності між змінними
+
+Побудуємо діаграму розсіювання, яка дозволить оцінити характер залежності між віком та рівнем інсуліну.
+
+```{r scatter-plot}
+p_scatter <- pima_clean |>
+  ggplot(aes(x = age, y = insulin)) +
+  geom_point(alpha = 0.6, color = "#2c7fb8") +
+  geom_smooth(
+    method = "lm",
+    se = TRUE,
+    color = "#e34a33"
+  ) +
+  labs(
+    title = "Зв'язок між віком та рівнем інсуліну (Варіант 5)",
+    x = "Вік (age)",
+    y = "Рівень інсуліну (insulin)"
+  ) +
+  theme_minimal()
+
+p_scatter
+```
+
+## Крок 4. Побудова простої лінійної регресійної моделі
+
+Побудуємо модель простої лінійної регресії, у якій рівень інсуліну залежить від віку.
+
+Математично модель має вигляд:
+
+$$
+insulin = \beta_0 + \beta_1 \cdot age + \varepsilon
+$$
+
+де:
+
+- $\beta_0$ — вільний член моделі;
+- $\beta_1$ — коефіцієнт регресії;
+- $\varepsilon$ — випадкова похибка.
+
+```{r linear-model}
+m_simple <- lm(insulin ~ age, data = pima_clean)
+
+summary(m_simple)
+```
+
+Для перевірки якості побудованої моделі проаналізуємо діагностичні графіки.
+
+```{r diagnostic-plots}
+par(mfrow = c(2, 2))
+
+plot(m_simple)
+
+par(mfrow = c(1, 1))
+```
+
+За допомогою цих графіків можна оцінити нормальність залишків, сталість дисперсії, наявність нелінійності та впливових спостережень.
+
+## Крок 5. Виявлення впливових спостережень
+
+Для визначення спостережень, які можуть суттєво впливати на результати регресійного аналізу, розрахуємо залишки, відстань Кука та важелі.
+
+```{r influence-analysis}
+influence_tbl <- pima_clean |>
+  mutate(
+    fitted = fitted(m_simple),
+    residual = residuals(m_simple),
+    cooks_d = cooks.distance(m_simple),
+    leverage = hatvalues(m_simple)
+  )
+
+# Виведення 10 найбільш впливових спостережень
+influence_tbl |>
+  arrange(desc(cooks_d)) |>
+  slice_head(n = 10)
+```
+
+## Крок 6. Розподіл даних на навчальну та тестову вибірки
+
+Для оцінювання якості моделей розділимо набір даних на навчальну та тестову вибірки.
+
+80% даних використовуватимемо для навчання моделей, а 20% — для перевірки точності прогнозування.
+
+```{r data-split}
+set.seed(12345)
+
+test_idx <- sample(
+  seq_len(nrow(pima_clean)),
+  size = round(0.20 * nrow(pima_clean))
+)
+
+train_data <- pima_clean[-test_idx, ]
+test_data <- pima_clean[test_idx, ]
+
+cat("Навчальна вибірка:", nrow(train_data), "\n")
+cat("Тестова вибірка:", nrow(test_data), "\n")
+```
+
+## Крок 7. Побудова регресійних моделей
+
+Побудуємо та порівняємо три моделі:
+
+1. Просту лінійну регресію.
+2. Поліноміальну регресію другого степеня.
+3. Модель випадкового лісу (Random Forest).
+
+### 7.1. Лінійна регресія
+
+```{r train-linear}
+m_train_lm <- lm(
+  insulin ~ age,
+  data = train_data
+)
+
+summary(m_train_lm)
+```
+
+### 7.2. Квадратична регресія
+
+Додамо до моделі квадрат віку, щоб врахувати можливу нелінійну залежність між змінними.
+
+```{r train-quadratic}
+m_train_quad <- lm(
+  insulin ~ age + I(age^2),
+  data = train_data
+)
+
+summary(m_train_quad)
+```
+
+### 7.3. Випадковий ліс (Random Forest)
+
+Побудуємо модель випадкового лісу, використовуючи 500 дерев рішень.
+
+```{r train-random-forest}
+set.seed(12345)
+
+m_train_rf <- ranger::ranger(
+  insulin ~ age,
+  data = as.data.frame(train_data),
+  num.trees = 500,
+  mtry = 1,
+  min.node.size = 5,
+  seed = 12345
+)
+
+print(m_train_rf)
+```
+
+## Крок 8. Оцінювання точності прогнозування
+
+Для порівняння моделей використаємо три метрики:
+
+- MAE — середня абсолютна похибка прогнозу.
+- RMSE — корінь із середньоквадратичної похибки.
+- R² — коефіцієнт детермінації на тестовій вибірці.
+
+Створимо функцію для обчислення цих показників.
+
+```{r evaluation-function}
+score_predictions <- function(truth, estimate) {
+  sst <- sum((truth - mean(truth))^2)
+
+  tibble(
+    MAE = mean(abs(truth - estimate)),
+    RMSE = sqrt(mean((truth - estimate)^2)),
+    R2_test = if (sst > 0) {
+      1 - sum((truth - estimate)^2) / sst
+    } else {
+      NA_real_
+    }
+  )
+}
+```
+
+### 8.1. Отримання прогнозів
+
+Як базову модель використаємо середнє значення інсуліну з навчальної вибірки.
+
+```{r predictions}
+baseline_mean <- mean(train_data$insulin)
+
+pred_baseline <- rep(
+  baseline_mean,
+  nrow(test_data)
+)
+
+pred_lm <- predict(
+  m_train_lm,
+  newdata = test_data
+)
+
+pred_quad <- predict(
+  m_train_quad,
+  newdata = test_data
+)
+
+pred_rf <- predict(
+  m_train_rf,
+  data = as.data.frame(test_data)
+)$predictions
+```
+
+### 8.2. Порівняння моделей
+
+Обчислимо метрики для кожної моделі та сформуємо загальну таблицю результатів.
+
+```{r model-comparison}
+prediction_tbl <- bind_rows(
+  score_predictions(
+    test_data$insulin,
+    pred_baseline
+  ) |>
+    mutate(model = "Baseline (Mean)", .before = 1),
+
+  score_predictions(
+    test_data$insulin,
+    pred_lm
+  ) |>
+    mutate(model = "Linear Regression (Simple)", .before = 1),
+
+  score_predictions(
+    test_data$insulin,
+    pred_quad
+  ) |>
+    mutate(model = "Quadratic Regression", .before = 1),
+
+  score_predictions(
+    test_data$insulin,
+    pred_rf
+  ) |>
+    mutate(model = "Random Forest (mtry=1)", .before = 1)
+)
+
+prediction_tbl |>
+  mutate(
+    across(
+      where(is.numeric),
+      ~ round(.x, 3)
+    )
+  )
+```
+
+Збережемо результати порівняння моделей та інформацію про впливові спостереження у CSV-файли.
+
+```{r save-results}
+readr::write_csv(
+  prediction_tbl,
+  file.path(output_dir, "lab6_var5_model_comparison.csv")
+)
+
+readr::write_csv(
+  influence_tbl,
+  file.path(output_dir, "lab6_var5_influence.csv")
+)
+```
+
+## Крок 9. Висновки
+
+У ході виконання лабораторної роботи було проведено дослідження залежності рівня інсуліну від віку на основі набору даних `PimaIndiansDiabetes`.
+
+Було виконано очищення початкових даних, проведено попередній статистичний аналіз та розраховано коефіцієнт кореляції між досліджуваними змінними.
+
+На основі навчальної вибірки побудовано три регресійні моделі: просту лінійну регресію, квадратичну регресію та модель випадкового лісу. Для оцінювання їхньої точності використано показники MAE, RMSE та R² на тестовій вибірці.
+
+Порівняння результатів дозволяє визначити модель із найкращими прогнозними характеристиками. Остаточний вибір моделі здійснюється на основі отриманих значень метрик, зокрема MAE та RMSE: чим менші ці показники, тим точнішими є прогнози моделі.
+
+Отримані результати збережено у CSV-файлах для подальшого використання та аналізу.
