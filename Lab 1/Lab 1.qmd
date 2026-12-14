@@ -1,0 +1,212 @@
+---
+title: "Лабораторна робота № 1. Індивідуальне завдання"
+author: "Гур'єв Дмитро "
+date: "`r Sys.Date()`"
+lang: ukr
+format:
+  html:
+    code-fold: true
+    toc: true
+    toc-location: left
+    number-sections: true
+editor: visual
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{r packages, include=FALSE}
+packageNeed <- c("dplyr", "readr", "ggplot2", "knitr", "palmerpenguins", "tidyr")
+invisible(lapply(packageNeed, library, character.only = TRUE))
+```
+
+## 1. Структура проєкту
+
+```{r create-folders}
+dir.create("data", showWarnings = FALSE)
+dir.create("data/raw", recursive = TRUE, showWarnings = FALSE)
+dir.create("data/processed", recursive = TRUE, showWarnings = FALSE)
+dir.create("figures", showWarnings = FALSE)
+```
+
+## 2. Отримання та збереження сирих даних
+
+Використано набір `penguins` з пакета `palmerpenguins`.
+
+```{r save-raw}
+raw_path <- "data/raw/penguins.csv"
+
+if (!file.exists(raw_path)) {
+  readr::write_csv(palmerpenguins::penguins, raw_path, na = "")
+}
+```
+
+## 3. Імпорт даних
+
+```{r import}
+penguins_raw <- readr::read_csv(raw_path, show_col_types = FALSE)
+dplyr::glimpse(penguins_raw)
+```
+
+## 4. Первинний аудит
+
+### 4.1. Розмірність
+
+```{r dimensions}
+dim(penguins_raw)
+```
+
+### 4.2. Типи змінних
+
+```{r structure}
+str(penguins_raw)
+```
+
+### 4.3. Пропущені значення
+
+```{r missing}
+missing_summary <- penguins_raw |>
+  summarise(across(everything(), ~ sum(is.na(.x)))) |>
+  tidyr::pivot_longer(everything(), names_to = "variable", values_to = "n_missing") |>
+  arrange(desc(n_missing))
+
+knitr::kable(missing_summary, caption = "Кількість пропущених значень")
+```
+
+### 4.4. Дублікати
+
+```{r duplicates}
+sum(duplicated(penguins_raw))
+```
+
+### 4.5. Опис змінних
+
+```{r summary}
+summary(penguins_raw)
+```
+
+**Висновок аудиту:**\
+- Є пропущені значення (переважно у `sex`, `bill_length_mm`, `bill_depth_mm`, `flipper_length_mm`, `body_mass_g`).\
+- Дублікатів немає.\
+- Числові змінні: `bill_length_mm`, `bill_depth_mm`, `flipper_length_mm`, `body_mass_g`, `year`.\
+- Категоріальні: `species`, `island`, `sex`.
+
+## 5. Базова підготовка даних (3+ операції)
+
+**Обґрунтування операцій:**
+
+1.  **select** — залишаємо лише потрібні для аналізу ознаки (прибираємо `year`, який не використовується).\
+2.  **filter** — видаляємо рядки з пропусками в ключових вимірюваннях, щоб уникнути помилок у подальших розрахунках.\
+3.  **mutate** — створюємо `body_mass_kg` (зручніша одиниця) та перетворюємо категоріальні змінні на `factor` для коректної роботи з ggplot2 і моделюванням.
+
+```{r prepare}
+penguins_clean <- penguins_raw |>
+  select(
+    species, island,
+    bill_length_mm, bill_depth_mm,
+    flipper_length_mm, body_mass_g, sex
+  ) |>
+  filter(
+    !is.na(bill_length_mm),
+    !is.na(bill_depth_mm),
+    !is.na(flipper_length_mm),
+    !is.na(body_mass_g)
+  ) |>
+  mutate(
+    body_mass_kg = body_mass_g / 1000,
+    species = factor(species),
+    island  = factor(island),
+    sex     = factor(sex)
+  )
+
+dplyr::glimpse(penguins_clean)
+```
+
+Порівняння розміру:
+
+```{r compare}
+data.frame(
+  dataset = c("raw", "processed"),
+  n_rows  = c(nrow(penguins_raw), nrow(penguins_clean))
+) |> knitr::kable(caption = "Кількість рядків до і після підготовки")
+```
+
+## 6. Збереження підготовлених даних
+
+```{r save-processed}
+processed_path <- "data/processed/penguins_clean.csv"
+readr::write_csv(penguins_clean, processed_path, na = "")
+```
+
+## 7. Контрольна візуалізація
+
+```{r visualisation}
+penguins_clean |>
+  ggplot(aes(x = flipper_length_mm, y = body_mass_kg, color = species)) +
+  geom_point(alpha = 0.7) +
+  labs(
+    title = "Маса тіла vs довжина ласта",
+    x = "Довжина ласта, мм",
+    y = "Маса тіла, кг",
+    color = "Вид"
+  ) +
+  theme_minimal()
+```
+
+## 8. Інформація про середовище
+
+```{r session}
+sessionInfo()
+```
+
+## 9. Висновок
+
+У ході виконання лабораторної роботи створено відтворюваний Data Science-проєкт зі стандартною структурою (`data/raw`, `data/processed`, `figures`).
+
+Сирі дані отримано з пакета `palmerpenguins` і збережено без змін у `data/raw/penguins.csv`. Виконано первинний аудит: перевірено розмірність, типи змінних, пропущені значення, дублікати та базові статистики. Виявлено пропуски (переважно в `sex` та вимірюваннях), дублікатів немає.
+
+Проведено базову підготовку даних трьома операціями: - відбір потрібних ознак (`select`); - видалення рядків з критичними пропусками (`filter`); - створення нової ознаки `body_mass_kg` та перетворення категоріальних змінних на `factor` (`mutate`).
+
+Підготовлений набір збережено у `data/processed/penguins_clean.csv`. Побудовано контрольну візуалізацію залежності маси тіла від довжини ласта. Усі кроки виконано кодом з відносними шляхами, що забезпечує відтворюваність.
+
+## 10. Контрольні запитання
+
+### Відповіді на контрольні запитання
+
+**1. Які фази містить CRISP-DM і чому цей процес є ітеративним?**\
+CRISP-DM має 6 фаз: розуміння задачі, розуміння даних, підготовка даних, моделювання, оцінювання, розгортання. Процес ітеративний, бо після оцінювання часто повертаються до попередніх етапів (уточнюють задачу, змінюють підготовку даних або модель).
+
+**2. Що означає відтворюваність Data Science-проєкту?**\
+Це можливість іншою людиною (або самим автором через час) отримати ті самі результати з тих самих даних, коду та описаного програмного середовища.
+
+**3. Чому сирі дані не слід змінювати вручну?**\
+Будь-яка ручна зміна не фіксується в коді і робить аналіз невідтворюваним. Усі перетворення мають виконуватися програмно.
+
+**4. У чому різниця між `data/raw/` і `data/processed/`?**\
+`data/raw/` — оригінальні, незмінені дані.\
+`data/processed/` — дані після програмної підготовки (очищення, створення нових ознак тощо).
+
+**5. Для чого потрібен Quarto?**\
+Для створення відтворюваних звітів, у яких текст, код, результати, таблиці та графіки зберігаються в одному документі і генеруються автоматично.
+
+**6. Чим `.qmd`-документ відрізняється від звичайного текстового звіту?**\
+У `.qmd` код виконується під час рендерингу, а результати (таблиці, графіки) автоматично вставляються в документ. Звичайний звіт пишеться вручну після аналізу.
+
+**7. Чому в проєкті слід використовувати відносні шляхи?**\
+Абсолютні шляхи (типу `C:/Users/...`) прив’язані до конкретного комп’ютера і ламають відтворюваність на іншій машині. Відносні шляхи працюють у будь-якому середовищі.
+
+**8. Які перевірки доцільно виконати під час первинного аудиту даних?**\
+Розмірність, типи змінних, кількість пропущених значень, наявність дублікатів, базові статистики (summary), перевірка на підозрілі/неможливі значення.
+
+**9. Чому механічне видалення всіх рядків із пропусками може бути помилковим?**\
+Пропуски можуть нести важливу інформацію, а масове видалення зменшує вибірку і може внести зміщення в результати аналізу.
+
+**10. Яку роль Git відіграє у відтворюваному аналітичному проєкті?**\
+Контролює версії коду, документації та конфігурації, дозволяє відстежувати зміни і повертатися до попередніх станів проєкту.
+
+**11. Для чого може використовуватися `renv`?**\
+Для фіксації точних версій усіх пакетів проєкту (через `renv.lock`), щоб середовище можна було відтворити на іншій машині.
+
+**12. Які дані та файли не можна публікувати у відкритому GitHub-репозиторії?**\
+Конфіденційні дані, API-ключі, токени, паролі, особисту інформацію та будь-які секрети.
